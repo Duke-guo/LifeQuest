@@ -57,7 +57,14 @@ export function eventsFromTasks(
 ): CalendarEvent[] {
   const out: CalendarEvent[] = []
   for (const t of tasks) {
-    if (!t.due || t.status === 'archived') continue
+    if (t.status === 'archived') continue
+
+    // 只要「有日期」就该排进日历：基准日期(due) / 逐次日期(occurrences) / 重复链(chains)
+    // 三者任一存在即可 —— 以前这里要求必须有 due，导致
+    // 「只用逐次日期、没填基准日期」的任务在日历上完全消失（进度却算得上）
+    const hasOcc = (t.occurrences ?? []).some((o) => !!o.date)
+    const hasChain = (t.chains ?? []).some((c) => !!c.due && !!c.repeat && c.repeat !== 'none')
+    if (!t.due && !hasOcc && !hasChain) continue
 
     // 「停课日」只对课表类日程生效：放假不等于不用交作业，
     // 否则把 ddl 落在节假日就整个从日历上消失了
@@ -70,7 +77,7 @@ export function eventsFromTasks(
     const mode = t.repeat && t.repeat !== 'none' ? t.repeat : null
     let emitted = false
 
-    if (mode && rangeStart && rangeEnd) {
+    if (mode && t.due && rangeStart && rangeEnd) {
       // 展开区间 = [可见区间] ∩ [due, repeatUntil]
       const from = t.due > rangeStart ? t.due : rangeStart
       const until = t.repeatUntil && t.repeatUntil < rangeEnd ? t.repeatUntil : rangeEnd
@@ -115,6 +122,9 @@ export function eventsFromTasks(
     }
 
     if (emitted) continue
+
+    // 既没有重复、也没有逐次日期 / 重复链，就只能靠基准日期；它也没有就没什么可排的
+    if (!t.due) continue
 
     if (t.repeatUntil && t.due > t.repeatUntil) continue
 

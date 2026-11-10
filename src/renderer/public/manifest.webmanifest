@@ -1,0 +1,16 @@
+{
+  "name": "LifeQuest",
+  "short_name": "LifeQuest",
+  "description": "本地优先的生活管理：日记 / 日历 / 待办 / 笔记 / 计划",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f4f4",
+  "theme_color": "#cf4a3c",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

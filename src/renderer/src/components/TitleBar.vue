@@ -14,7 +14,8 @@ const showButtons = ref(false)
 onMounted(async () => {
   try {
     isMac.value = window.api.platform === 'darwin'
-    showButtons.value = !isMac.value
+    // 网页版没有窗口概念，不画最小化/最大化/关闭
+    showButtons.value = !isMac.value && window.api.platform !== 'web'
     maximized.value = await window.api.win.isMaximized()
     window.api.win.onMaximizedChange((v) => (maximized.value = v))
   } catch {

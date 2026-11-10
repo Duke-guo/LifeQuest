@@ -2,7 +2,7 @@
 import { computed, ref, nextTick } from 'vue'
 import type { Task } from '../../../shared/types'
 import { formatDate, todayStr } from '../utils/helpers'
-import { repeatLabel, allOccurrences, isDoneOn, isRepeating } from '../utils/schedule'
+import { repeatLabel, allOccurrences, isDoneOn, isRepeating, nextOccurrence } from '../utils/schedule'
 import {
   deadlineBump,
   deadlineShort,
@@ -149,6 +149,12 @@ const progress = computed(() => {
 
 // ---------- 截止型任务：临近截止时重要度自动抬高（只影响显示，不改磁盘数据） ----------
 const today = computed(() => props.today ?? todayStr())
+
+/** 卡片上显示的日期：优先基准日期；只有「逐次日期」没填基准日期时，显示最近的那一次 */
+const displayDate = computed(
+  () => props.task.due ?? nextOccurrence(props.task, today.value, semesterStore.noClassDates) ?? ''
+)
+
 /** 显示用的重要度 */
 const imp = computed(() => effectiveImportance(props.task, today.value))
 /** 自动加了多少 */
@@ -220,7 +226,9 @@ const dialColor = computed(() => GEM_COLOR[imp.value] ?? 'var(--text-3)')
           <span v-if="isSchedule && task.startTime" class="pill time">
             {{ task.startTime }}<template v-if="task.endTime">–{{ task.endTime }}</template>
           </span>
-          <span v-else-if="task.due" class="pill">{{ formatDate(task.due) }}</span>
+          <span v-else-if="displayDate" class="pill" :title="props.task.due ? '' : '没有基准日期，这里显示最近的一次'">
+            {{ formatDate(displayDate) }}
+          </span>
           <span v-if="task.location" class="loc">{{ task.location }}</span>
           <span v-if="task.repeat && task.repeat !== 'none'" class="pill weekly">
             {{ repeatLabel(task.repeat, task.repeatEvery) }}
