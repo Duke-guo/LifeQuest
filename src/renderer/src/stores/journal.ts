@@ -19,20 +19,29 @@ export const useJournalStore = defineStore('journal', () => {
   const tags = ref<string[]>([])
   const prompts = ref<string[]>([])
   const loaded = ref(false)
+  let loadSequence = 0
+  let loadedDate: string | null = null
 
   async function load(d: string): Promise<void> {
+    const sequence = ++loadSequence
     date.value = d
+    loaded.value = false
     const raw = await dataApi.readMarkdown(`journal/${d}.md`)
+    if (sequence !== loadSequence) return
     const { meta, body } = parseFrontMatter(raw)
     content.value = body
     weather.value = (meta.weather as Weather) || null
     mood.value = (meta.mood as Mood) || null
     tags.value = toArr(meta.tags)
     prompts.value = toArr(meta.prompts)
+    loadedDate = d
     loaded.value = true
   }
 
   async function save(): Promise<void> {
+    if (!loaded.value || loadedDate !== date.value) {
+      throw new Error('日记尚未载入完成，无法保存')
+    }
     const meta: FrontMatter = { date: date.value }
     if (weather.value) meta.weather = weather.value
     if (mood.value) meta.mood = mood.value

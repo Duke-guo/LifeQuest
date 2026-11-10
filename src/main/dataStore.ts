@@ -1,8 +1,9 @@
 import { app } from 'electron'
 import { promises as fs, existsSync } from 'fs'
 import { join, dirname, extname } from 'path'
+import { atomicWrite } from './atomicWrite'
 
-const CURRENT_SCHEMA_VERSION = 1
+import { CURRENT_SCHEMA_VERSION, schemaVersionOf, migrateData, defaultDocuments } from './dataPolicy'
 
 export interface DataPaths {
   root: string
@@ -16,10 +17,6 @@ export interface DataPaths {
 }
 
 const FOLDERS = ['config', 'tasks', 'journal', 'notes', 'plans', 'archive', 'assets'] as const
-
-// 版本迁移表：key = 迁移前的 schemaVersion，value = 迁到下一版本的函数
-// 例：0 -> 1 时若将来有结构变化，在此登记
-const migrations: Record<number, (data: Record<string, unknown>) => Record<string, unknown>> = {}
 
 /** 从 startDir 起向上找已存在的 LifeQuest-Data（最多 4 层） */
 function findExistingRoot(startDir: string): string | null {
@@ -92,43 +89,7 @@ export async function initDataStore(): Promise<DataStore> {
 }
 
 async function seedDefaults(paths: DataPaths): Promise<void> {
-  const defaults: Array<[string, unknown]> = [
-    [
-      join(paths.config, 'settings.json'),
-      {
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        dataRoot: paths.root,
-        theme: 'light',
-        animations: { enabled: true },
-        gamification: { enabled: true, level: 'light' },
-        ai: { enabled: false, baseUrl: 'https://api.deepseek.com', apiKey: '', model: 'deepseek-chat' }
-      }
-    ],
-    [join(paths.config, 'seasons.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, seasons: [] }],
-    [join(paths.config, 'achievements.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, achievements: [] }],
-    [join(paths.config, 'tags.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, tags: [] }],
-    [join(paths.config, 'links.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, links: [] }],
-    [join(paths.config, 'daynotes.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, days: [] }],
-    [join(paths.config, 'history.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, entries: [] }],
-    [
-      join(paths.config, 'semester.json'),
-      {
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        name: '2026 秋季学期',
-        start: '2026-09-07',
-        teachingEnd: '2026-12-27',
-        examStart: '2026-12-28',
-        examEnd: '2027-01-10',
-        holidays: [
-          { id: 'h-1', name: '中秋节', start: '2026-09-25', end: '2026-09-25', noClass: true },
-          { id: 'h-2', name: '国庆节', start: '2026-10-01', end: '2026-10-07', noClass: true },
-          { id: 'h-3', name: '元旦', start: '2027-01-01', end: '2027-01-01', noClass: true }
-        ]
-      }
-    ],
-    [join(paths.tasks, 'tasks.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, tasks: [] }],
-    [join(paths.plans, 'plans.json'), { schemaVersion: CURRENT_SCHEMA_VERSION, plans: [] }]
-  ]
+  const defaults = defaultDocuments(paths)
   for (const [filePath, data] of defaults) {
     if (!existsSync(filePath)) {
       await writeJsonFile(filePath, data)
@@ -146,15 +107,10 @@ export async function readJsonFile<T>(filePath: string): Promise<T | null> {
 }
 
 async function migrateIfNeeded<T>(filePath: string, data: T): Promise<T> {
-  const version = (data as { schemaVersion?: number } | null)?.schemaVersion ?? 0
+  const version = schemaVersionOf(data)
   if (version >= CURRENT_SCHEMA_VERSION) return data
   await backupFile(filePath)
-  let migrated: Record<string, unknown> = { ...(data as Record<string, unknown>) }
-  for (let v = version; v < CURRENT_SCHEMA_VERSION; v++) {
-    const migrate = migrations[v]
-    if (migrate) migrated = migrate(migrated)
-  }
-  migrated = { ...migrated, schemaVersion: CURRENT_SCHEMA_VERSION }
+  const migrated = migrateData(data)
   await writeJsonFile(filePath, migrated)
   return migrated as T
 }
@@ -165,8 +121,7 @@ async function backupFile(filePath: string): Promise<void> {
 }
 
 export async function writeJsonFile(filePath: string, data: unknown): Promise<void> {
-  await fs.mkdir(dirname(filePath), { recursive: true })
-  await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8')
+  await atomicWrite(filePath, JSON.stringify(data, null, 2))
 }
 
 export async function readMarkdownFile(filePath: string): Promise<string> {
@@ -175,8 +130,7 @@ export async function readMarkdownFile(filePath: string): Promise<string> {
 }
 
 export async function writeMarkdownFile(filePath: string, content: string): Promise<void> {
-  await fs.mkdir(dirname(filePath), { recursive: true })
-  await fs.writeFile(filePath, content, 'utf-8')
+  await atomicWrite(filePath, content)
 }
 
 /** 列出目录下文件（可按扩展名过滤），只返回文件名 */

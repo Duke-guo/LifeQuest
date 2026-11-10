@@ -2,6 +2,7 @@ import { ipcMain, dialog, shell, app, BrowserWindow } from 'electron'
 import { join, relative, isAbsolute } from 'path'
 import { request as httpsRequest } from 'https'
 import { request as httpRequest } from 'http'
+import { promises as fs } from 'fs'
 import {
   initDataStore,
   readJsonFile,
@@ -272,10 +273,10 @@ function register(): void {  ipcMain.handle('data:root', () => dataRoot)
     return filename
   })
 
-  ipcMain.handle('data:readImage', (_e, filename: string) => readImageFile(join(paths.assets, filename)))
+  ipcMain.handle('data:readImage', async (_e, filename: string) => readImageFile(await safeAssetPath(filename)))
 
   ipcMain.handle('data:deleteImage', async (_e, filename: string) => {
-    await deleteFile(join(paths.assets, filename))
+    await deleteFile(await safeAssetPath(filename))
     return true
   })
 
@@ -293,12 +294,12 @@ function register(): void {  ipcMain.handle('data:root', () => dataRoot)
   })
 
   ipcMain.handle('data:openAttachment', async (_e, filename: string) => {
-    const err = await shell.openPath(join(paths.assets, filename))
+    const err = await shell.openPath(await safeAssetPath(filename))
     return err === ''
   })
 
   ipcMain.handle('data:deleteAttachment', async (_e, filename: string) => {
-    await deleteFile(join(paths.assets, filename))
+    await deleteFile(await safeAssetPath(filename))
     return true
   })
 
@@ -380,6 +381,29 @@ function register(): void {  ipcMain.handle('data:root', () => dataRoot)
   ipcMain.handle('update:check', () => checkForUpdate())
 
   ipcMain.handle('update:state', () => latestUpdate)
+}
+
+/** 附件 API 只接受文件名；已有链接的真实目标也必须在 assets 内。 */
+async function safeAssetPath(filename: string): Promise<string> {
+  if (typeof filename !== 'string' || !filename.trim() ||
+      ['.', '..'].includes(filename.trim()) || /[\\/:\0]/.test(filename) || isAbsolute(filename)) {
+    throw new Error('非法路径')
+  }
+  const abs = join(paths.assets, filename)
+  const base = await fs.realpath(paths.assets)
+  let target: string
+  try {
+    target = await fs.realpath(abs)
+  } catch (error) {
+    // 保持“缺失图片返回空、缺失附件删除无操作”的原契约。
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return abs
+    throw error
+  }
+  const back = relative(base, target)
+  if (!back || back === '..' || back.startsWith('../') || back.startsWith('..\\') || isAbsolute(back)) {
+    throw new Error('非法路径')
+  }
+  return abs
 }
 
 /** 防目录穿越：解析后的路径必须落在数据根目录内 */
