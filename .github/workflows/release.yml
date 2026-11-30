@@ -65,6 +65,12 @@ jobs:
       - name: 类型检查
         run: npm run typecheck
 
+      - name: 单元测试
+        run: npm test
+
+      - name: 校验发布配置
+        run: npm run check:workflow
+
       - name: 编译（Vite）
         run: npx electron-vite build
 

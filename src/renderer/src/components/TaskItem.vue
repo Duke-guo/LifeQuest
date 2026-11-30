@@ -16,6 +16,7 @@ import { useSemesterStore } from '../stores/semester'
 import { draggingTaskId, dropTargetId, clearDrag, startAutoScroll } from '../utils/taskDrag'
 import AppIcon from './AppIcon.vue'
 import TaskOccurrencesModal from './TaskOccurrencesModal.vue'
+import { childProgress } from '../utils/dailyQueue'
 
 const props = defineProps<{ task: Task; flash?: boolean; today?: string; date?: string }>()
 const emit = defineEmits<{
@@ -40,6 +41,11 @@ const children = computed(() =>
 const addingChild = ref(false)
 const childTitle = ref('')
 const childInput = ref<HTMLInputElement | null>(null)
+const childDate = ref('')
+const childTime = ref('')
+const childSaving = ref(false)
+const childError = ref('')
+const steps = computed(() => childProgress(store.tasks, props.task.id))
 /** 「这件事都会在哪几天出现」的窗口 */
 const showOcc = ref(false)
 
@@ -51,21 +57,29 @@ async function startAddChild(): Promise<void> {
 }
 
 async function addChild(): Promise<void> {
+  if (childSaving.value) return
   const t = childTitle.value.trim()
   if (!t) {
     addingChild.value = false
     return
   }
-  await store.addTask({
+  childSaving.value = true
+  childError.value = ''
+  try {
+    await store.addTask({
     title: t,
     type: 'side',
     importance: Math.max(1, props.task.importance - 1),
-    due: props.task.due,
+    due: null,
+    queue: { date: childDate.value || null, time: childDate.value ? childTime.value || null : null },
     seasonId: props.task.seasonId,
     parentId: props.task.id
   })
   childTitle.value = ''
+  childTime.value = ''
   addingChild.value = false
+  } catch (e) { childError.value = e instanceof Error ? e.message : '保存失败，请重试' }
+  finally { childSaving.value = false }
 }
 
 async function toggleChild(c: Task): Promise<void> {
@@ -207,6 +221,12 @@ const dialColor = computed(() => GEM_COLOR[imp.value] ?? 'var(--text-3)')
       <div class="body" title="点击编辑" @click="emit('edit')">
         <div class="title">{{ task.title }}</div>
         <div class="meta">
+          <span v-if="steps" class="pill prog" :title="`子任务已完成 ${steps.done}/${steps.total}`">
+            <progress :value="steps.done" :max="steps.total" :aria-label="`${task.title}的子任务进度`"></progress>
+            {{ steps.done }}/{{ steps.total }} · {{ steps.percent }}%
+          </span>
+          <span v-if="task.attachments?.length" class="pill">附件 {{ task.attachments.length }} 个</span>
+          <span v-if="task.queue" class="pill">{{ task.queue.date ? `计划 ${task.queue.date} ${task.queue.time || '时间未定'}` : '小事清单 · 尚未安排' }}</span>
           <span v-if="isDdl && ddlShort" class="pill ddl" :class="ddlTier" :title="ddlTip">⚑ {{ ddlShort }}</span>
           <span
             v-if="progress"
@@ -250,7 +270,7 @@ const dialColor = computed(() => GEM_COLOR[imp.value] ?? 'var(--text-3)')
         </div>
       </div>
 
-      <button class="add-child" title="在这条主线下挂一条支线任务" @click.stop="startAddChild">
+      <button v-if="!task.parentId" class="add-child" title="拆分小步骤并加入小事清单（日期可选）" @click.stop="startAddChild">
         <AppIcon name="plus" :size="14" />
       </button>
 
@@ -281,20 +301,24 @@ const dialColor = computed(() => GEM_COLOR[imp.value] ?? 'var(--text-3)')
         <span class="kid-title" title="点击编辑" @click.stop="emit('editChild', c)">{{ c.title }}</span>
         <span v-if="c.startTime" class="kid-time">{{ c.startTime }}<template v-if="c.endTime">–{{ c.endTime }}</template></span>
         <span v-else-if="c.due" class="kid-time">{{ c.due.slice(5) }}</span>
-        <button class="kid-x" title="从主线上摘下来" @click.stop="detach">⤴</button>
+        <span v-if="c.queue?.date" class="kid-time">{{ c.queue.date.slice(5) }} {{ c.queue.time }}</span>
+        <button class="kid-x" title="从主线上摘下来" @click.stop="store.updateTask(c.id, { parentId: null })">⤴</button>
         <button class="kid-x" title="删除这条支线" @click.stop="store.removeTask(c.id)">✕</button>
       </div>
-      <div v-if="addingChild" class="kid-add">
+      <form v-if="addingChild" class="kid-add" @submit.prevent="addChild">
         <input
           ref="childInput"
           v-model="childTitle"
           class="kid-input"
-          placeholder="支线任务名称，回车添加…"
-          @keyup.enter="addChild"
+          placeholder="小步骤，如收集论文资料…"
+          required
           @keyup.esc="addingChild = false"
-          @blur="addChild"
         />
-      </div>
+        <input v-model="childDate" type="date" aria-label="子任务计划日期（可选）" title="可留空，之后从总清单挑选执行日" />
+        <input v-model="childTime" type="time" aria-label="子任务计划时间" :disabled="!childDate" />
+        <button type="submit" :disabled="childSaving">加入清单</button>
+        <p v-if="childError" role="alert">{{ childError }}</p>
+      </form>
     </div>
 
     <TaskOccurrencesModal
@@ -307,6 +331,10 @@ const dialColor = computed(() => GEM_COLOR[imp.value] ?? 'var(--text-3)')
 </template>
 
 <style scoped>
+.meta progress { width: 64px; height: 6px; accent-color: var(--accent); }
+.kid-add { flex-wrap: wrap; gap: .5rem; }
+.kid-add input[type=date], .kid-add input[type=time], .kid-add button { padding: .35rem; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: .75rem; }
+.kid-add p { color: var(--danger); }
 /* 罗盘风格的“任务旗”：右侧带尖角，非方块 */
 .quest {
   margin-bottom: 0.5rem;

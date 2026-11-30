@@ -39,6 +39,14 @@ test('F-025 按次完成不影响下一天', () => {
   expect(isDoneOn(t, '2026-11-10')).toBe(true)
   expect(isDoneOn(t, '2026-11-11')).toBe(false)
 })
+test('F-025 进行中的重复任务按次完成优先，其余日期保持进行中', () => {
+  const t = task({ status: 'doing', repeat: 'daily', doneDates: ['2026-11-10'] })
+  const events = eventsFromTasks([t], '2026-11-10', '2026-11-11')
+  expect(events.map(e => e.meta?.status)).toEqual(['done', 'doing'])
+})
+test.each(['todo', 'done'] as const)('F-025 单次任务保留 %s 状态', (status) => {
+  expect(eventsFromTasks([task({ status })])[0].meta?.status).toBe(status)
+})
 test('F-022 每 N 天非法值回退并限制上限', () => {
   expect(everyNDays({ repeatEvery: NaN })).toBe(2)
   expect(everyNDays({ repeatEvery: -1 })).toBe(2)

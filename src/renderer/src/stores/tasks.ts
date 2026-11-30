@@ -10,12 +10,16 @@ import type {
   TaskKind,
   TaskOccurrence,
   TaskChain,
+  TaskQueuePlan,
+  TaskAttachment,
   RepeatMode
 } from '../../../shared/types'
 import { uid } from '../utils/helpers'
 import { isDoneOn, isRepeating } from '../utils/schedule'
 
 export interface NewTaskInput {
+  queue?: TaskQueuePlan | null
+  attachments?: TaskAttachment[]
   title: string
   type: TaskType
   kind?: TaskKind
@@ -47,9 +51,11 @@ export interface NewTaskInput {
 export const useTasksStore = defineStore('tasks', () => {
   const tasks = ref<Task[]>([])
   const loaded = ref(false)
+  let sourceFile: TasksFile | null = null
 
   async function load(): Promise<void> {
     const file = await dataApi.readTasks()
+    sourceFile = file
     tasks.value = (file?.tasks ?? []).map((t) => ({
       ...t,
       kind: t.kind ?? 'task',
@@ -74,8 +80,8 @@ export const useTasksStore = defineStore('tasks', () => {
   }
 
   async function persist(): Promise<void> {
-    const file: TasksFile = { schemaVersion: 1, tasks: tasks.value }
-    await dataApi.writeTasks(file)
+    const file: TasksFile = { ...sourceFile, schemaVersion: sourceFile?.schemaVersion ?? 1, tasks: tasks.value }
+    if (!(await dataApi.writeTasks(file))) throw new Error('任务保存失败，请重试；磁盘数据未确认更新。')
   }
 
   async function addTask(input: NewTaskInput): Promise<Task> {
@@ -91,6 +97,8 @@ export const useTasksStore = defineStore('tasks', () => {
       due: input.due,
       dueTime: input.dueTime ?? null,
       parentId: input.parentId ?? null,
+      ...(input.queue ? { queue: { ...input.queue } } : {}),
+      ...(input.attachments?.length ? { attachments: [...input.attachments] } : {}),
       startTime: input.startTime ?? null,
       endTime: input.endTime ?? null,
       location: input.location ?? null,
@@ -109,7 +117,12 @@ export const useTasksStore = defineStore('tasks', () => {
       completedAt: null
     }
     tasks.value.push(task)
-    await persist()
+    try {
+      await persist()
+    } catch (error) {
+      tasks.value = tasks.value.filter((t) => t.id !== task.id)
+      throw error
+    }
     await useHistoryStore().record('add', task)
     return task
   }
@@ -130,16 +143,23 @@ export const useTasksStore = defineStore('tasks', () => {
   async function updateTask(id: string, patch: Partial<Task>): Promise<void> {
     const t = tasks.value.find((x) => x.id === id)
     if (!t) return
+    const before = { ...t }
     Object.assign(t, patch)
-    await persist()
+    try {
+      await persist()
+    } catch (error) {
+      for (const key of Object.keys(patch)) {
+        if (!(key in before)) Reflect.deleteProperty(t, key)
+      }
+      Object.assign(t, before)
+      throw error
+    }
   }
 
   async function setStatus(id: string, status: TaskStatus): Promise<void> {
     const t = tasks.value.find((x) => x.id === id)
     if (!t) return
-    t.status = status
-    t.completedAt = status === 'done' ? new Date().toISOString() : null
-    await persist()
+    await updateTask(id, { status, completedAt: status === 'done' ? new Date().toISOString() : null })
   }
 
   /**
@@ -153,8 +173,7 @@ export const useTasksStore = defineStore('tasks', () => {
       const list = new Set(t.doneDates ?? [])
       if (list.has(date)) list.delete(date)
       else list.add(date)
-      t.doneDates = [...list].sort()
-      await persist()
+      await updateTask(id, { doneDates: [...list].sort() })
       return
     }
     await setStatus(id, t.status === 'done' ? 'todo' : 'done')

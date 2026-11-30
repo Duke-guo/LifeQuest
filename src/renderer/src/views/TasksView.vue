@@ -17,10 +17,12 @@ import AiImportPanel from '../components/AiImportPanel.vue'
 import OccurrenceEditor from '../components/OccurrenceEditor.vue'
 import ChainEditor from '../components/ChainEditor.vue'
 import AppIcon from '../components/AppIcon.vue'
+import TaskAttachments from '../components/TaskAttachments.vue'
 import { noteFromTask } from '../utils/noteActions'
-import type { TaskType, TaskKind, Task, RepeatMode, TaskOccurrence, TaskChain } from '../../../shared/types'
+import type { TaskType, TaskKind, Task, RepeatMode, TaskOccurrence, TaskChain, TaskAttachment } from '../../../shared/types'
 
 const emit = defineEmits<{
+  openQueue: []
   openNote: [id: string]
   openCalendar: [date: string, mode?: 'day' | 'week', taskId?: string]
 }>()
@@ -46,6 +48,10 @@ const tagIds = ref<string[]>([])
 const remindMinutes = ref(0)
 const dueTime = ref('')
 const description = ref('')
+const attachments = ref<TaskAttachment[]>([])
+const submitting = ref(false)
+const attachmentBusy = ref(false)
+const submitError = ref('')
 const repeat = ref<RepeatMode>('none')
 const repeatEvery = ref(2)
 const repeatUntil = ref('')
@@ -125,6 +131,8 @@ function buildCandidate(): Partial<Task> {
 }
 
 async function submit(force = false): Promise<void> {
+  if (submitting.value || attachmentBusy.value) return
+  submitError.value = ''
   const t = title.value.trim()
   if (!t) return
 
@@ -137,7 +145,9 @@ async function submit(force = false): Promise<void> {
     }
   }
 
-  await store.addTask({
+  submitting.value = true
+  try {
+    await store.addTask({
     title: t,
     type: type.value,
     kind: kind.value,
@@ -150,6 +160,7 @@ async function submit(force = false): Promise<void> {
     seasonId: seasonId.value || null,
     remindMinutes: remindMinutes.value || null,
     description: description.value.trim(),
+    attachments: [...attachments.value],
     tagIds: tagIds.value,
     repeat: repeat.value,
     repeatEvery: repeat.value === 'every-n' ? everyNDays({ repeatEvery: repeatEvery.value }) : null,
@@ -157,10 +168,15 @@ async function submit(force = false): Promise<void> {
     occurrences: occurrences.value.filter((o) => o.date),
     chains: chains.value.filter((c) => c.due && c.repeat !== 'none')
   })
+  } catch (e) {
+    submitError.value = e instanceof Error ? e.message : '保存失败，请重试'
+    return
+  } finally { submitting.value = false }
 
   title.value = ''
   location.value = ''
   description.value = ''
+  attachments.value = []
   occurrences.value = []
   chains.value = []
   conflicts.value = []
@@ -224,6 +240,7 @@ function locateOn(t: Task, date: string): void {
     <header class="view-head">
       <div>
         <h2>任务 / 日程</h2>
+        <button type="button" class="queue-entry" @click="emit('openQueue')">打开小事清单 →</button>
         <p class="sub">任务粗略、日程精确到时段；重要度越高罗盘指针越朝上</p>
       </div>
       <button class="ai-btn" @click="showAi = !showAi">
@@ -244,9 +261,11 @@ function locateOn(t: Task, date: string): void {
     <AiImportPanel v-if="showAi" @imported="onAiImported" @close="showAi = false" />
 
     <form class="task-form card" @submit.prevent="submit()">
+      <p v-if="submitError" role="alert">{{ submitError }}</p>
+      <details><summary>任务附件<span v-if="attachments.length">（{{ attachments.length }}）</span></summary><TaskAttachments v-model="attachments" @busy="attachmentBusy = $event" /></details>
       <div class="row">
         <input v-model="title" class="title-input" placeholder="新增事项，回车确认…" />
-        <button type="submit" class="add-btn">添加</button>
+        <button type="submit" class="add-btn" :disabled="submitting || attachmentBusy">{{ submitting ? '正在保存…' : '添加' }}</button>
       </div>
 
       <div class="row">
@@ -479,6 +498,7 @@ function locateOn(t: Task, date: string): void {
 </template>
 
 <style scoped>
+.queue-entry { margin-top: .6rem; padding: .45rem .8rem; border: 1px solid var(--border); border-radius: 9px; color: var(--accent); background: var(--surface); cursor: pointer; }
 .ai-btn {
   display: inline-flex;
   align-items: center;

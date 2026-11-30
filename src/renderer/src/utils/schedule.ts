@@ -304,7 +304,7 @@ function makeEvent(
     meta: {
       importance: t.importance,
       // 重复任务按「这一次」算完成状态，勾今天不会连累后面
-      status: isDoneOn(t, date) ? 'done' : 'todo',
+      status: isDoneOn(t, date) ? 'done' : t.status === 'doing' ? 'doing' : 'todo',
       location: t.location,
       deadline: isDeadline
     }

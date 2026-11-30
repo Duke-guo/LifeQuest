@@ -5,13 +5,14 @@ import { useSeasonsStore } from '../stores/seasons'
 import { useTagsStore } from '../stores/tags'
 import { useConfirmStore } from '../stores/confirm'
 import { findConflicts, repeatLabel, everyNDays, REPEAT_LABELS, REPEAT_OPTIONS, type Conflict } from '../utils/schedule'
-import { toDateStr } from '../utils/helpers'
 import AppIcon from './AppIcon.vue'
 import DateField from './DateField.vue'
 import TimeField from './TimeField.vue'
 import OccurrenceEditor from './OccurrenceEditor.vue'
 import ChainEditor from './ChainEditor.vue'
-import type { Task, TaskType, TaskKind, RepeatMode, TaskOccurrence, TaskChain } from '../../../shared/types'
+import TaskAttachments from './TaskAttachments.vue'
+import { isRepeating } from '../utils/schedule'
+import type { Task, TaskType, TaskKind, RepeatMode, TaskOccurrence, TaskChain, TaskAttachment } from '../../../shared/types'
 
 const props = defineProps<{ task: Task }>()
 const emit = defineEmits<{ close: [] }>()
@@ -40,9 +41,17 @@ const skipOccurrences = ref<string[]>([...(props.task.skipOccurrences ?? [])])
 const occurrences = ref<TaskOccurrence[]>([...(props.task.occurrences ?? [])])
 const chains = ref<TaskChain[]>([...(props.task.chains ?? [])])
 const parentId = ref(props.task.parentId ?? '')
+const queueEnabled = ref(!!props.task.queue)
+const queueDate = ref(props.task.queue?.date ?? '')
+const queueTime = ref(props.task.queue?.time ?? '')
+const attachments = ref<TaskAttachment[]>([...(props.task.attachments ?? [])])
+const queueEligible = computed(() => kind.value === 'task' && !isRepeating({ ...props.task, repeat: repeat.value, occurrences: occurrences.value, chains: chains.value }))
+const saving = ref(false)
+const attachmentBusy = ref(false)
+const error = ref('')
 /** 可以当主线的候选：顶层任务，排除自己 */
 const parentOptions = computed(() =>
-  store.tasks.filter((t) => !t.parentId && t.id !== props.task.id)
+  store.tasks.filter((t) => !t.parentId && t.id !== props.task.id && t.status !== 'archived' && !store.tasks.some(c => c.parentId === props.task.id))
 )
 const seasonId = ref(props.task.seasonId ?? '')
 const description = ref(props.task.description ?? '')
@@ -79,6 +88,8 @@ function candidate(): Task {
     skipOccurrences: [...skipOccurrences.value].sort(),
     occurrences: occurrences.value.filter((o) => o.date),
     parentId: parentId.value || null,
+    queue: queueEnabled.value ? { date: queueDate.value || null, time: queueDate.value ? queueTime.value || null : null } : null,
+    attachments: [...attachments.value],
     chains: chains.value.filter((c) => c.due && c.repeat !== 'none')
   }
 }
@@ -89,6 +100,14 @@ function checkConflicts(): Conflict[] {
 }
 
 async function save(force = false): Promise<void> {
+  if (saving.value || attachmentBusy.value) return
+  error.value = ''
+  saved.value = ''
+  if (!title.value.trim()) { error.value = '请填写标题'; return }
+  if (queueEnabled.value && !queueEligible.value) {
+    error.value = '小事清单仅支持单次任务；请调整重复设置或取消加入清单。'
+    return
+  }
   if (!force) {
     const found = checkConflicts()
     if (found.length > 0) {
@@ -98,15 +117,14 @@ async function save(force = false): Promise<void> {
   }
   const t = store.tasks.find((x) => x.id === props.task.id)
   if (!t) return
-  Object.assign(t, candidate())
-  t.remindMinutes = remindMinutes.value || null
-  t.seasonId = seasonId.value || null
-  t.description = description.value
-  t.tagIds = [...tagIds.value]
-  t.showOnHome = showOnHome.value
-  await store.persist()
-  saved.value = '已保存'
-  window.setTimeout(() => (saved.value = ''), 1500)
+  saving.value = true
+  try {
+    await store.updateTask(t.id, { ...candidate(), title: title.value.trim(), remindMinutes: remindMinutes.value || null,
+      seasonId: seasonId.value || null, description: description.value, tagIds: [...tagIds.value], showOnHome: showOnHome.value })
+    saved.value = '已保存'
+    window.setTimeout(() => (saved.value = ''), 1500)
+  } catch (e) { error.value = e instanceof Error ? e.message : '保存失败，请重试' }
+  finally { saving.value = false }
 }
 
 async function remove(): Promise<void> {
@@ -288,6 +306,16 @@ function removeTag(id: string): void {
         ></textarea>
       </label>
 
+      <section class="queue-plan">
+        <label><input v-model="queueEnabled" type="checkbox" /> 加入小事总清单</label>
+        <p class="kind-hint">日期可留空，先收集小事，再挑选哪天做；截止日期独立保留。小步骤可在上方关联所属大任务。</p>
+        <div v-if="queueEnabled" class="grid">
+          <label class="field">计划日期（可选）<input v-model="queueDate" type="date" aria-label="计划日期" /></label>
+          <label class="field">计划时间<input v-model="queueTime" type="time" aria-label="计划时间" :disabled="!queueDate" /></label>
+        </div>
+      </section>
+      <TaskAttachments v-model="attachments" @busy="attachmentBusy = $event" />
+
       <div class="field tags">
         <span>标签</span>
         <span v-for="id in tagIds" :key="id" class="tag-chip" :style="{ '--c': tagsStore.byId(id)?.color }">
@@ -313,13 +341,17 @@ function removeTag(id: string): void {
       <div class="actions">
         <button class="danger" @click="remove">删除</button>
         <span v-if="saved" class="ok">{{ saved }}</span>
-        <button class="primary save" @click="save()">保存</button>
+        <p v-if="error" role="alert" class="save-error">{{ error }}</p>
+        <button class="primary save" :disabled="saving || attachmentBusy" @click="save()">{{ saving ? '正在保存…' : '保存' }}</button>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.queue-plan { padding: .8rem; border: 1px solid var(--border); border-radius: 12px; }
+.queue-plan .kind-hint { margin: .4rem 0; }
+.save-error { color: var(--danger); font-size: .76rem; }
 .overlay {
   position: fixed;
   inset: 0;

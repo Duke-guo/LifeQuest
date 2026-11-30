@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import HomeView from './views/HomeView.vue'
 import TasksView from './views/TasksView.vue'
+import DailyQueueView from './views/DailyQueueView.vue'
 import CalendarView from './views/CalendarView.vue'
 import NotesView from './views/NotesView.vue'
 import JournalView from './views/JournalView.vue'
@@ -35,6 +36,7 @@ import { applyTheme } from './utils/theme'
 type View =
   | 'home'
   | 'tasks'
+  | 'queue'
   | 'calendar'
   | 'notes'
   | 'journal'
@@ -46,6 +48,7 @@ type View =
 const VIEW_NAMES: Record<View, string> = {
   home: '首页',
   tasks: '任务',
+  queue: '小事清单',
   calendar: '日历',
   notes: '笔记',
   journal: '日记',
@@ -210,7 +213,9 @@ async function toggleDemo(): Promise<void> {
         v-else-if="active === 'tasks'"
         @open-note="openNote"
         @open-calendar="openCalendar"
+        @open-queue="go('queue')"
       />
+      <DailyQueueView v-else-if="active === 'queue'" />
       <CalendarView
         v-else-if="active === 'calendar'"
         :focus-date="focusDate"

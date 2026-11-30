@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { task } from '../../../test/fixtures'
 import { eventsFromTasks, allOccurrences, nextOccurrence, findConflicts, eventHours } from './schedule'
 
-// These tests intentionally describe the current defects; see AUDIT.md.
+// 带 [未修复证据] 的测试刻画现有缺陷；已修复的条目改为正确行为回归。
 test('F-013 [未修复证据] 无效日期归一化到三月', () => {
   const events = eventsFromTasks([task({ due: '2026-02-30', repeat: 'daily' })], '2026-02-01', '2026-03-02')
   expect(events.map(e => e.date)).toEqual(['2026-03-02'])
@@ -58,8 +58,8 @@ test('F-024 [未修复证据] 链的地点覆盖未生效', () => {
   expect(e.time).toBe('14:00')
   expect(e.meta?.location).toBe('教室 A')
 })
-test('F-025 [未修复证据] doing 在事件中变为 todo', () => {
-  expect(eventsFromTasks([task({ status: 'doing' })])[0].meta?.status).toBe('todo')
+test('F-025 [已修复回归] doing 在日历事件中保留', () => {
+  expect(eventsFromTasks([task({ status: 'doing' })])[0].meta?.status).toBe('doing')
 })
 test('F-027 [未修复证据] 十分钟被算成半小时', () => {
   const [e] = eventsFromTasks([task({ kind: 'schedule', startTime: '09:00', endTime: '09:10' })])

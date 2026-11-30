@@ -10,6 +10,7 @@ const selected = ref(0)
 const items = [
   { key: 'home', label: '首页', icon: 'home' },
   { key: 'tasks', label: '任务', icon: 'tasks' },
+  { key: 'queue', label: '小事清单', icon: 'tasks' },
   { key: 'calendar', label: '日历', icon: 'calendar' },
   { key: 'notes', label: '笔记', icon: 'notes' },
   { key: 'journal', label: '日记', icon: 'journal' },

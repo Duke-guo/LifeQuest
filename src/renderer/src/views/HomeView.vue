@@ -10,6 +10,7 @@ import { computeDayColor } from '../utils/dayColor'
 import { noteFromTask } from '../utils/noteActions'
 import { deadlineShort, deadlineText, deadlineTier, upcomingDeadlines } from '../utils/deadline'
 import { toDateStr } from '../utils/helpers'
+import { queueForDate } from '../utils/dailyQueue'
 import AppIcon from '../components/AppIcon.vue'
 import TaskItem from '../components/TaskItem.vue'
 import TaskEditModal from '../components/TaskEditModal.vue'
@@ -38,6 +39,24 @@ onMounted(async () => {
 })
 
 const today = toDateStr(new Date())
+const todaySmallTasks = computed(() => queueForDate(tasksStore.tasks, today))
+const smallTasksExpanded = ref(false)
+const smallTaskBusy = ref(false)
+const smallTaskError = ref('')
+const visibleSmallTasks = computed(() => smallTasksExpanded.value
+  ? todaySmallTasks.value.pending
+  : todaySmallTasks.value.pending.slice(0, 5))
+function smallTaskParent(t: Task): string {
+  return tasksStore.tasks.find(parent => parent.id === t.parentId)?.title ?? ''
+}
+async function toggleSmallTask(t: Task): Promise<void> {
+  if (smallTaskBusy.value) return
+  smallTaskBusy.value = true
+  smallTaskError.value = ''
+  try { await tasksStore.toggleDone(t.id) }
+  catch (e) { smallTaskError.value = e instanceof Error ? e.message : '保存失败，请重试' }
+  finally { smallTaskBusy.value = false }
+}
 
 const greeting = computed(() => {
   const h = new Date().getHours()
@@ -242,6 +261,9 @@ function locateOn(t: Task, date: string): void {
         <button class="q-btn" @click="emit('openJournal', today)">
           <AppIcon name="journal" :size="18" />写今天日记
         </button>
+        <button class="q-btn" @click="emit('navigate', 'queue')">
+          <AppIcon name="tasks" :size="18" />小事清单
+        </button>
         <button class="q-btn" @click="emit('navigate', 'tasks')">
           <AppIcon name="tasks" :size="18" />加任务
         </button>
@@ -295,28 +317,59 @@ function locateOn(t: Task, date: string): void {
     </section>
 
     <div class="cols">
-      <!-- 今天 -->
-      <section class="card">
-        <div class="card-head">
-          <h3>今天的安排</h3>
-          <span class="card-sub">{{ todayTasks.length }} 项 · 约 {{ Math.round(todayHours) }} 小时</span>
-        </div>
-        <div v-if="todayTasks.length === 0" class="none">今天还没有安排</div>
-        <TaskItem
-          v-for="t in todayTasks"
-          :key="t.id"
-          :task="t"
-          :today="today"
-          :date="today"
-          @toggle="toggleTask(t)"
-          @edit="editing = t"
-          @remove="removeTask(t)"
-          @note="writeNote(t)"
-              @locate="locate(t)"
-          @locate-on="(d: string) => locateOn(t, d)"
-              @edit-child="editing = $event"
-        />
-      </section>
+      <div class="main-col">
+        <!-- 今天 -->
+        <section class="card">
+          <div class="card-head">
+            <h3>今天的安排</h3>
+            <span class="card-sub">{{ todayTasks.length }} 项 · 约 {{ Math.round(todayHours) }} 小时</span>
+          </div>
+          <div v-if="todayTasks.length === 0" class="none">今天还没有安排</div>
+          <TaskItem
+            v-for="t in todayTasks"
+            :key="t.id"
+            :task="t"
+            :today="today"
+            :date="today"
+            @toggle="toggleTask(t)"
+            @edit="editing = t"
+            @remove="removeTask(t)"
+            @note="writeNote(t)"
+                @locate="locate(t)"
+            @locate-on="(d: string) => locateOn(t, d)"
+                @edit-child="editing = $event"
+          />
+        </section>
+
+        <section class="card small-tasks-card" aria-labelledby="small-tasks-heading">
+          <div class="card-head small-tasks-head">
+            <div class="small-tasks-heading"><h3 id="small-tasks-heading">今天的小事</h3><span class="card-sub">待办 {{ todaySmallTasks.pending.length }} · 已完成 {{ todaySmallTasks.completed.length }}</span></div>
+            <button class="small-tasks-link" @click="emit('navigate', 'queue')">挑选 / 查看全部 →</button>
+          </div>
+          <p v-if="!todaySmallTasks.pending.length" class="small-tasks-empty">{{ todaySmallTasks.completed.length ? '今天挑选的小事都完成了。' : '今天还没挑选小事，从总清单里选几件吧。' }}</p>
+          <ul v-else class="small-tasks-list" :class="{ expanded: smallTasksExpanded }">
+            <li v-for="t in visibleSmallTasks" :key="t.id" class="small-task-row" :data-task-id="t.id">
+              <button class="small-task-check" :disabled="smallTaskBusy" :aria-label="`完成小事：${t.title}`" @click="toggleSmallTask(t)"></button>
+              <time class="small-task-time">{{ t.queue?.time || '未定' }}</time>
+              <button class="small-task-title" :title="t.title" @click="editing = t">{{ t.title }}</button>
+              <span v-if="smallTaskParent(t)" class="small-task-parent" :title="smallTaskParent(t)">{{ smallTaskParent(t) }}</span>
+            </li>
+          </ul>
+          <button v-if="todaySmallTasks.pending.length > 5" class="small-tasks-more" :aria-expanded="smallTasksExpanded" @click="smallTasksExpanded = !smallTasksExpanded">{{ smallTasksExpanded ? '收起' : `还有 ${todaySmallTasks.pending.length - 5} 件，展开` }}</button>
+          <details v-if="todaySmallTasks.completed.length" class="small-tasks-completed">
+            <summary>已完成 {{ todaySmallTasks.completed.length }} 件</summary>
+            <ul class="small-tasks-list">
+              <li v-for="t in todaySmallTasks.completed" :key="t.id" class="small-task-row completed" :data-task-id="t.id">
+                <button class="small-task-check" :disabled="smallTaskBusy" :aria-label="`撤销完成小事：${t.title}`" @click="toggleSmallTask(t)">✓</button>
+                <time class="small-task-time">{{ t.queue?.time || '未定' }}</time>
+                <button class="small-task-title" :title="t.title" @click="editing = t">{{ t.title }}</button>
+                <button class="small-tasks-link" :disabled="smallTaskBusy" @click="toggleSmallTask(t)">撤销</button>
+              </li>
+            </ul>
+          </details>
+          <p v-if="smallTaskError" class="small-task-error" role="alert">{{ smallTaskError }}</p>
+        </section>
+      </div>
 
       <div class="side-col">
         <!-- 学期 -->
@@ -411,6 +464,26 @@ function locateOn(t: Task, date: string): void {
 </template>
 
 <style scoped>
+.small-tasks-head, .small-tasks-heading { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+.small-tasks-heading h3 { margin: 0; }
+.small-tasks-list { list-style: none; margin: 0; padding: 0; }
+.small-tasks-list.expanded { max-height: 240px; overflow-y: auto; }
+.small-task-row { display: flex; align-items: center; gap: .6rem; min-height: 32px; padding: .25rem 0; border-top: 1px solid var(--border); }
+.small-task-check { flex-shrink: 0; width: 19px; height: 19px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--accent); cursor: pointer; padding: 0; font-size: .75rem; }
+.small-task-check:hover { border-color: var(--accent); }
+.small-task-check:disabled, .small-tasks-link:disabled { opacity: .5; cursor: wait; }
+.small-task-time { width: 43px; flex-shrink: 0; color: var(--text-3); font: .76rem var(--font-num); }
+.small-task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; text-align: left; padding: 0; color: var(--text); font-size: .84rem; cursor: pointer; }
+.small-task-parent { max-width: 25%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--text-3); font-size: .72rem; }
+.small-tasks-link, .small-tasks-more { border: 0; background: none; color: var(--accent); padding: 0; font-size: .75rem; cursor: pointer; }
+.small-tasks-more { display: block; margin-top: .5rem; }
+.small-tasks-empty { font-size: .8rem; color: var(--text-3); margin: .4rem 0; }
+.small-tasks-completed { margin-top: .4rem; }
+.small-tasks-completed summary { color: var(--text-3); font-size: .74rem; padding: .25rem 0; cursor: pointer; }
+.small-tasks-completed .small-tasks-list { max-height: 128px; overflow-y: auto; }
+.small-task-row.completed .small-task-title { text-decoration: line-through; color: var(--text-3); }
+.small-task-row.completed .small-task-check { color: white; background: var(--accent); border-color: var(--accent); }
+.small-task-error { color: var(--danger); font-size: .78rem; margin: .4rem 0 0; }
 .hero {
   display: flex;
   align-items: flex-start;
@@ -478,8 +551,12 @@ function locateOn(t: Task, date: string): void {
   gap: 1.1rem;
   align-items: flex-start;
 }
-.cols > .card {
+.main-col {
   flex: 1.6;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
 }
 .side-col {
   flex: 1;

@@ -12,7 +12,8 @@ release/
 .npm-cache/
 .electron-cache/
 .electron-builder-cache/
-LifeQuest-Data/
+# 包括手动备份/副本，避免个人日记被误提交
+LifeQuest-Data*/
 *.log
 .DS_Store
 Thumbs.db

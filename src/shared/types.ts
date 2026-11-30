@@ -67,6 +67,19 @@ export interface TaskChain {
   skipOccurrences?: string[]
 }
 
+export interface TaskAttachment {
+  name: string
+  /** assets/ 内的文件名，由现有附件接口生成 */
+  file: string
+}
+
+export interface TaskQueuePlan {
+  /** 执行日期，与截止日期 due 独立；null = 仅在总清单，尚未挑选执行日 */
+  date: string | null
+  /** 计划时间 HH:mm，null 表示当天未定时间 */
+  time: string | null
+}
+
 export interface Task {
   id: string
   kind: TaskKind
@@ -78,6 +91,8 @@ export interface Task {
   status: TaskStatus
   seasonId: string | null
   parentId: string | null
+  queue?: TaskQueuePlan | null
+  attachments?: TaskAttachment[]
   /** 截止 / 发生日期 YYYY-MM-DD */
   due: string | null
   /** 只有截止、没有时段时，可给个具体时刻（HH:mm）；空 = 当天 24:00 */
